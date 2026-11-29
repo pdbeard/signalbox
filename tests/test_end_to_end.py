@@ -918,6 +918,15 @@ class TestCronInstall:
         assert result.exit_code == 1 and "Cannot read your crontab" in result.output
         assert not crontab.exists()
 
+    def test_no_cron_installed_points_to_systemd(self, sb_home, run, monkeypatch, tmp_path):
+        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+        sb_home.write_tasks([task("t")])
+        sb_home.write_groups([{"name": "g", "description": "d", "tasks": ["t"], "schedule": "0 2 * * *"}])
+
+        result = run("export-cron", "g", "--install")
+
+        assert result.exit_code == 1 and "cron is not installed" in result.output and "export-systemd" in result.output
+
 
 class TestTaskEnv:
     def test_env_and_env_file_reach_the_command_in_order(self, sb_home, run):

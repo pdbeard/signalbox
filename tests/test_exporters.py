@@ -1,5 +1,4 @@
 import os
-import tempfile
 import shutil
 import pytest
 from signalbox import exporters
@@ -86,6 +85,8 @@ def test_generate_systemd_service(monkeypatch, tmp_path):
     assert "[Unit]" in content
     assert "ExecStart=/usr/local/bin/signalbox group run g1" in content
     assert f"SIGNALBOX_HOME={tmp_path}" in content
+    assert "After=network.target" in content
+    assert "After=" not in exporters.generate_systemd_service(group, "g1", user=True)  # no network.target there
 
 
 def test_generate_systemd_timer():
@@ -94,6 +95,7 @@ def test_generate_systemd_timer():
     assert "[Timer]" in content
     assert "OnCalendar=*-*-* *:0/15:00" in content
     assert "Persistent=true" in content
+    assert "Requires=" not in content  # it would run the group whenever the timer starts
 
 
 def test_generate_cron_entry(monkeypatch, tmp_path):

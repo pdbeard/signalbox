@@ -1,6 +1,5 @@
-import sys
-import types
-import pytest
+import subprocess
+
 from signalbox import notifications
 
 
@@ -43,9 +42,6 @@ def test_send_notification_exception(monkeypatch):
 
     monkeypatch.setattr(notifications, "_send_macos_notification", raise_exc)
     assert notifications.send_notification("t", "m") is False
-
-
-import subprocess
 
 
 def test_send_macos_notification_success(monkeypatch):
@@ -121,10 +117,10 @@ def test_notify_execution_result_failure_only(monkeypatch):
     called = {}
     monkeypatch.setattr(notifications, "send_notification", lambda *a, **k: called.setdefault("sent", True) or True)
     # Should not send if no failures and on_failure_only True
-    result = notifications.notify_execution_result(2, 2, 0, context="scripts", failed_names=None)
+    notifications.notify_execution_result(2, 2, 0, context="scripts", failed_names=None)
     assert not called.get("sent")
     # Should send if failures present
-    result = notifications.notify_execution_result(2, 1, 1, context="scripts", failed_names=["fail"])
+    notifications.notify_execution_result(2, 1, 1, context="scripts", failed_names=["fail"])
     assert called.get("sent")
 
 

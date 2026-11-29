@@ -1,4 +1,3 @@
-import pytest
 from signalbox import validator
 
 
@@ -26,7 +25,6 @@ def test_validation_result_properties(monkeypatch):
 def test_validate_configuration_valid(monkeypatch):
     """Valid config with tasks and groups should produce no errors."""
     from unittest.mock import mock_open, patch
-    import yaml as yaml_mod
 
     def mock_config_value(k, d=None):
         if k == "paths.tasks_file":
@@ -152,7 +150,7 @@ def test_validate_configuration_missing_catalog(monkeypatch):
     monkeypatch.setattr(validator, "load_config", lambda *a, **kw: (_ for _ in ()).throw(FileNotFoundError()))
     monkeypatch.setattr(validator, "load_global_config", lambda *a, **kw: {})
     try:
-        result = validator.validate_configuration()
+        validator.validate_configuration()
     except FileNotFoundError:
         pass  # Expected — load_config raised FileNotFoundError
 

@@ -237,12 +237,13 @@ def generate_systemd_service(group, group_name, user=False):
     task_dir = get_task_dir()
     signalbox_cmd = get_signalbox_command()
     run_as = "" if user else f"User={getpass.getuser()}\n"
+    # network.target only exists in the system manager; a user unit would just ignore it
+    after = "" if user else "After=network.target\n"
 
     # No [Install] section: the service is started by its timer, which is what gets enabled.
     return f"""[Unit]
 Description=signalbox - {_unit_description(group, group_name)}
-After=network.target
-
+{after}
 [Service]
 Type=oneshot
 {run_as}WorkingDirectory={task_dir}
@@ -266,13 +267,11 @@ def generate_systemd_timer(group, group_name):
     Raises:
             ValueError: If the group's cron schedule cannot be expressed as OnCalendar
     """
-    service_name = f"signalbox-{group_name}"
     cron_schedule = get_schedule_string(group)
     on_calendar = cron_to_oncalendar(cron_schedule)
 
     return f"""[Unit]
 Description=Timer for signalbox - {_unit_description(group, group_name)}
-Requires={service_name}.service
 
 [Timer]
 # Converted from cron schedule: {cron_schedule}
@@ -431,7 +430,14 @@ def read_crontab():
         SignalboxError: if the crontab cannot be read. Never write a crontab built from a
             listing that failed: it would delete the user's other jobs.
     """
-    listed = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    try:
+        listed = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    except FileNotFoundError:
+        # Arch, Fedora and others ship no cron by default
+        raise SignalboxError(
+            "cron is not installed (no 'crontab' command). Install cronie, or use a systemd timer:"
+            " signalbox export-systemd <group> --user"
+        )
     if listed.returncode == 0:
         return listed.stdout.splitlines()
     if "no crontab" in listed.stderr.lower():

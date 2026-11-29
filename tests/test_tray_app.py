@@ -96,6 +96,17 @@ def test_unreadable_state_keeps_last_view(home, monkeypatch):
     assert icons == ["yellow.png"]  # never green while it cannot see the state
 
 
+def test_no_rebuild_while_the_menu_is_open(home, monkeypatch):
+    tray = tray_app.SignalboxTray()
+    menu = tray.menu
+    menu.aboutToShow.emit()  # what a Linux panel sends: the QMenu itself is never shown there
+    tray.refresh()
+    assert tray.menu is menu
+    monkeypatch.setattr(tray_app.QTimer, "singleShot", lambda _ms, fn: fn())
+    menu.aboutToHide.emit()
+    assert not tray.menu_open and tray.menu is not menu  # rebuilt once it closed
+
+
 def test_text_poll_interval_falls_back_instead_of_crashing(home):
     home.write_settings({"tray": {"poll_interval": "30"}})
     tray = tray_app.SignalboxTray()

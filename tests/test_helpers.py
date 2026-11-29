@@ -1,7 +1,5 @@
 import os
-import tempfile
 import pytest
-import yaml
 from signalbox import helpers
 from signalbox.exceptions import ConfigurationError
 

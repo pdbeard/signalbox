@@ -171,7 +171,15 @@ signalbox log show site-example
 
 ## 7. Schedule the Group
 
-On macOS and Linux, use cron:
+**Linux with systemd** (most distributions; Arch and Fedora ship no cron by default): use a timer:
+
+```bash
+signalbox export-systemd checks --user
+```
+
+The command shows how to install the timer. A timer that missed its time while the computer was off or asleep runs as soon as it is back.
+
+**macOS, or Linux with cron:**
 
 ```bash
 signalbox export-cron checks --install
@@ -188,14 +196,6 @@ crontab -l
 scheduling:
   catch_up_minutes: 10
 ```
-
-**Linux with systemd:** you can use a timer instead of cron:
-
-```bash
-signalbox export-systemd checks --user
-```
-
-The command shows how to install the timer.
 
 ## 8. Watch the Results
 

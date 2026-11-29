@@ -8,7 +8,7 @@ top-level `cli` group using CliRunner for correctness.
 
 import pytest
 from click.testing import CliRunner
-from unittest.mock import patch, MagicMock, mock_open
+from unittest.mock import patch, MagicMock
 
 from signalbox.cli import cli
 from signalbox.commands.utils import handle_exceptions

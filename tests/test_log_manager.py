@@ -1,5 +1,10 @@
-import pytest
+import os
+import shutil
 from unittest.mock import patch
+
+import pytest
+
+from signalbox import log_manager
 
 
 def test_rotate_by_count(tmp_path):
@@ -109,13 +114,6 @@ def test_format_log_with_colors_failure():
 def test_format_log_with_colors_truncation_markers(marker):
     """Every truncation marker the writer emits is highlighted, not just the legacy one."""
     assert log_manager.format_log_with_colors(marker) == [(marker, "yellow")]
-
-
-import os
-import tempfile
-import shutil
-import pytest
-from signalbox import log_manager
 
 
 def test_get_task_log_dir(monkeypatch):

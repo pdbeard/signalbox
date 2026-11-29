@@ -76,6 +76,8 @@ class SignalboxTray:
         self.tray = QSystemTrayIcon(self.app)
         self.tray.setIcon(QIcon(str(ICON_DIR / "green.png")))
         self.menu = None
+        # Set from the menu's signals: on Linux the panel draws the menu, so QMenu.isVisible() stays False
+        self.menu_open = False
         self.status = None
         self.overdue_seen = set()
 
@@ -91,7 +93,7 @@ class SignalboxTray:
 
     def refresh(self):
         """Read the state once and update the icon, tooltip and menu."""
-        if self.menu is not None and self.menu.isVisible():
+        if self.menu_open:
             return  # rebuilding would close it under the user; aboutToHide refreshes instead
         try:
             self.status = read_status()
@@ -192,8 +194,13 @@ class SignalboxTray:
             menu.addAction(action)
 
         # Refresh as soon as the menu closes; the delay lets it finish hiding first
-        menu.aboutToHide.connect(lambda: QTimer.singleShot(100, self.refresh))
+        menu.aboutToShow.connect(lambda: setattr(self, "menu_open", True))
+        menu.aboutToHide.connect(self._menu_closed)
         return menu
+
+    def _menu_closed(self):
+        self.menu_open = False
+        QTimer.singleShot(100, self.refresh)
 
     def _open_latest_log(self, task_name):
         log_path, exists = get_latest_log(task_name)

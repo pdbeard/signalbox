@@ -100,14 +100,16 @@ def test_malformed_config_entries_are_skipped():
 
 
 def test_skips_are_neutral_until_they_repeat():
-    state = lambda n: {
-        "t": {
-            "last_run": ts(timedelta(minutes=1)),
-            "last_status": "skipped",  # noqa: E731
-            "skip_reason": "run_if failed: mounted",
-            "consecutive_skips": n,
+    def state(n):
+        return {
+            "t": {
+                "last_run": ts(timedelta(minutes=1)),
+                "last_status": "skipped",
+                "skip_reason": "run_if failed: mounted",
+                "consecutive_skips": n,
+            }
         }
-    }
+
     once = status(tasks=["t"], task_state=state(1))
     assert once["colour"] == "green"
     assert "skipped: run_if failed: mounted" in once["tasks"][0][2]

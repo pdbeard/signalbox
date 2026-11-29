@@ -157,9 +157,9 @@ def test_prune_alerts_by_severity_and_time(tmp_path, monkeypatch):
     with open(alert_log) as f:
         lines = f.readlines()
     # Only Info and Warning should remain (Critical is 10 days old)
-    assert any("Info" in l for l in lines)
-    assert any("Warning" in l for l in lines)
-    assert not any("Critical" in l for l in lines)
+    assert any("Info" in line for line in lines)
+    assert any("Warning" in line for line in lines)
+    assert not any("Critical" in line for line in lines)
 
 
 def test_multiple_alerts_from_single_script(tmp_path, monkeypatch):
@@ -267,7 +267,7 @@ def test_load_alerts_filtering(tmp_path, monkeypatch):
     assert len(crit_alerts) == 1
     assert crit_alerts[0]["severity"] == "critical"
     # Filter by days (only critical was written "now", others are 1-2 days old)
-    recent_alerts = alerts.load_alerts(task_name=script_name, max_days=0)
+    alerts.load_alerts(task_name=script_name, max_days=0)
     # max_days=0 means cutoff is now, so all alerts with timestamp < now are excluded
     # (at minimum, the ancient ones are excluded)
     # Filter by task
