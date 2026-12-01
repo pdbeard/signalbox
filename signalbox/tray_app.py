@@ -49,6 +49,8 @@ STATUS_TILES = {
 }
 # What a click on an overdue or waiting group runs in a terminal
 CATCH_UP_COMMANDS = {"overdue": "run-overdue", "waiting": "run-root"}
+# Some panels (quickshell) never report that the menu closed: after this many seconds, rebuild it anyway
+MENU_OPEN_LIMIT = 20
 _tiles = {}
 
 
@@ -87,8 +89,9 @@ class SignalboxTray:
         self.tray = QSystemTrayIcon(self.app)
         self.tray.setIcon(QIcon(str(ICON_DIR / "green.png")))
         self.menu = None
+        self.menu_shows = None  # what the current menu was built from: rebuild only when it changes
         # Set from the menu's signals: on Linux the panel draws the menu, so QMenu.isVisible() stays False
-        self.menu_open = False
+        self.menu_opened_at = None
         self.status = None
         self.late_seen = set()
 
@@ -104,8 +107,6 @@ class SignalboxTray:
 
     def refresh(self):
         """Read the state once and update the icon, tooltip and menu."""
-        if self.menu_open:
-            return  # rebuilding would close it under the user; aboutToHide refreshes instead
         try:
             self.status = read_status()
         except Exception as e:
@@ -118,6 +119,15 @@ class SignalboxTray:
         self.tray.setIcon(QIcon(str(ICON_DIR / f"{self.status['colour']}.png")))
         self.tray.setToolTip(self.status["tooltip"])
         self._notify_new_late()
+        if self.menu_opened_at is not None and time.monotonic() - self.menu_opened_at < MENU_OPEN_LIMIT:
+            return  # rebuilding would close the menu under the user; aboutToHide (or the limit) rebuilds it
+        self.menu_opened_at = None
+        # A rebuild gives every item a new id: a panel still showing the old menu (or a submenu
+        # of it) would then show nothing and send clicks to ids that no longer exist
+        shows = (self.status, bool(setting_with_tray_override(NOTIFICATION_SETTINGS[0], True)))
+        if shows == self.menu_shows:
+            return
+        self.menu_shows = shows
         self.menu = self._build_menu(self.status)
         self.tray.setContextMenu(self.menu)
         if self.verbose:
@@ -226,12 +236,14 @@ class SignalboxTray:
             menu.addAction(action)
 
         # Refresh as soon as the menu closes; the delay lets it finish hiding first
-        menu.aboutToShow.connect(lambda: setattr(self, "menu_open", True))
+        # A panel reports each submenu it opens too, after (or instead of) the top menu
+        for shown in [menu] + [action.menu() for action in menu.actions() if action.menu()]:
+            shown.aboutToShow.connect(lambda: setattr(self, "menu_opened_at", time.monotonic()))
         menu.aboutToHide.connect(self._menu_closed)
         return menu
 
     def _menu_closed(self):
-        self.menu_open = False
+        self.menu_opened_at = None
         QTimer.singleShot(100, self.refresh)
 
     def _run_in_terminal(self, args):

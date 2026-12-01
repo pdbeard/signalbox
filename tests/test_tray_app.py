@@ -104,7 +104,49 @@ def test_no_rebuild_while_the_menu_is_open(home, monkeypatch):
     assert tray.menu is menu
     monkeypatch.setattr(tray_app.QTimer, "singleShot", lambda _ms, fn: fn())
     menu.aboutToHide.emit()
-    assert not tray.menu_open and tray.menu is not menu  # rebuilt once it closed
+    assert tray.menu_opened_at is None and tray.menu is menu  # nothing changed: same menu, same item ids
+
+    save_task_runtime_state(
+        "bad", str(home.config_dir / "tasks" / "tasks.yaml"), format_timestamp(datetime.now()), "failed"
+    )
+    menu.aboutToShow.emit()
+    menu.aboutToHide.emit()
+    assert tray.menu is not menu  # rebuilt once it closed with something new to show
+
+
+def test_opening_a_group_keeps_its_items_alive(home, monkeypatch):
+    """quickshell's order when you step into a group: top menu opened, top menu closed, submenu opened."""
+    monkeypatch.setattr(tray_app.QTimer, "singleShot", lambda _ms, fn: fn())
+    tray = tray_app.SignalboxTray()
+    menu = tray.menu
+    group = next(a.menu() for a in menu.actions() if a.menu() and a.text().startswith("every15"))
+
+    menu.aboutToShow.emit()
+    menu.aboutToHide.emit()
+    group.aboutToShow.emit()
+    save_task_runtime_state(  # something changes while the group is open
+        "bad", str(home.config_dir / "tasks" / "tasks.yaml"), format_timestamp(datetime.now()), "failed"
+    )
+    tray.refresh()
+
+    assert tray.menu is menu and "1 failed" in tray.tray.toolTip()  # the open group is not torn down
+
+
+def test_a_panel_that_never_reports_the_close_does_not_freeze_the_tray(home, monkeypatch):
+    tray = tray_app.SignalboxTray()
+    menu = tray.menu
+    menu.aboutToShow.emit()  # quickshell sends this, but never the close
+    home.write_tasks([{"name": "bad", "command": "false"}])
+    save_task_runtime_state(
+        "bad", str(home.config_dir / "tasks" / "tasks.yaml"), format_timestamp(datetime.now()), "failed"
+    )
+
+    tray.refresh()
+    assert tray.menu is menu and "1 failed" in tray.tray.toolTip()  # icon and tooltip still follow the state
+
+    monkeypatch.setattr(tray_app.time, "monotonic", lambda: tray.menu_opened_at + tray_app.MENU_OPEN_LIMIT)
+    tray.refresh()
+    assert tray.menu is not menu  # the menu too, once the limit has passed
 
 
 def test_text_poll_interval_falls_back_instead_of_crashing(home):
