@@ -131,6 +131,13 @@ def test_opening_a_group_keeps_its_items_alive(home, monkeypatch):
 
     assert tray.menu is menu and "1 failed" in tray.tray.toolTip()  # the open group is not torn down
 
+    monkeypatch.setattr(tray_app.time, "monotonic", lambda: tray.menu_opened_at + 30)
+    tray.refresh()
+    assert tray.menu is menu  # still open after 30 s of reading the group
+
+    group.aboutToHide.emit()  # the menu closed from inside the group
+    assert tray.menu is not menu  # rebuilt with the change
+
 
 def test_a_panel_that_never_reports_the_close_does_not_freeze_the_tray(home, monkeypatch):
     tray = tray_app.SignalboxTray()

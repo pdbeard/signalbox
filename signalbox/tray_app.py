@@ -49,8 +49,8 @@ STATUS_TILES = {
 }
 # What a click on an overdue or waiting group runs in a terminal
 CATCH_UP_COMMANDS = {"overdue": "run-overdue", "waiting": "run-root"}
-# Some panels (quickshell) never report that the menu closed: after this many seconds, rebuild it anyway
-MENU_OPEN_LIMIT = 20
+# A backstop for panels that never report that the menu closed: after this many seconds, rebuild it anyway
+MENU_OPEN_LIMIT = 120
 _tiles = {}
 
 
@@ -119,6 +119,8 @@ class SignalboxTray:
         self.tray.setIcon(QIcon(str(ICON_DIR / f"{self.status['colour']}.png")))
         self.tray.setToolTip(self.status["tooltip"])
         self._notify_new_late()
+        if self.verbose:
+            print(f"[tray] {self.status['colour']}: {self.status['tooltip']}")
         if self.menu_opened_at is not None and time.monotonic() - self.menu_opened_at < MENU_OPEN_LIMIT:
             return  # rebuilding would close the menu under the user; aboutToHide (or the limit) rebuilds it
         self.menu_opened_at = None
@@ -130,8 +132,6 @@ class SignalboxTray:
         self.menu_shows = shows
         self.menu = self._build_menu(self.status)
         self.tray.setContextMenu(self.menu)
-        if self.verbose:
-            print(f"[tray] {self.status['colour']}: {self.status['tooltip']}")
 
     def _notify_new_late(self):
         """Notify once when a group becomes overdue or waiting: a run that never started sends no other notification."""
@@ -235,11 +235,11 @@ class SignalboxTray:
             action.triggered.connect(handler)
             menu.addAction(action)
 
-        # Refresh as soon as the menu closes; the delay lets it finish hiding first
-        # A panel reports each submenu it opens too, after (or instead of) the top menu
+        # A panel reports each submenu it opens and closes too: stepping into a group is
+        # "top menu closed, group opened", so the open state holds; closing from a group refreshes
         for shown in [menu] + [action.menu() for action in menu.actions() if action.menu()]:
             shown.aboutToShow.connect(lambda: setattr(self, "menu_opened_at", time.monotonic()))
-        menu.aboutToHide.connect(self._menu_closed)
+            shown.aboutToHide.connect(self._menu_closed)
         return menu
 
     def _menu_closed(self):
