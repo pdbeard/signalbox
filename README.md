@@ -137,11 +137,12 @@ signalbox --config /path/to/config/signalbox.yaml list
 - `signalbox export-systemd GROUP [--user]`: make the systemd service file and timer file
 - `signalbox export-cron GROUP [--install]`: make a crontab line. With `--install`, also add it to your crontab (an older line for the same group and signalbox home is replaced; your other jobs are kept). Before each change, signalbox saves your old crontab in `backups/` in the signalbox home.
 - `signalbox export-cron --all [--install]`: the same for every group that has a `schedule`. With `--install`, it also removes the lines of groups that no longer have a schedule.
-- `signalbox run-overdue`: run each scheduled group that did not run when it was due (for example, because the computer was asleep). To let cron run it regularly, set `scheduling.catch_up_minutes` (for example, 10) and run `signalbox export-cron --all --install`.
+- `signalbox run-overdue [GROUP...]`: run each scheduled group that did not run when it was due (for example, because the computer was asleep), or only the groups that you name. To let cron run it regularly, set `scheduling.catch_up_minutes` (for example, 10) and run `signalbox export-cron --all --install`.
+- `signalbox run-root [GROUP...]`: run the scheduled groups with root tasks (`root: true`) that are due, or the groups that you name. Signalbox shows each command that runs as root and asks first. Then sudo asks one time for all of them. Refer to "Tasks That Need Root" below.
 
 ### Tray App
 
-- `signalbox-tray`: a system tray icon that shows the status of your tasks and scheduled groups, including groups that did not run when they were due. You must install it with `pip install "signalbox[tray]"`.
+- `signalbox-tray`: a system tray icon that shows the status of your tasks and scheduled groups, including groups that did not run when they were due. Click such a group to run it in a terminal. You must install it with `pip install "signalbox[tray]"`.
 
 For more information, refer to [documentation/TRAY_USAGE.md](documentation/TRAY_USAGE.md).
 
@@ -181,11 +182,21 @@ These fields are optional:
 - `mask`: more variable names whose values signalbox replaces with `*****` in the logs. Signalbox always masks the variables of the task whose names have `TOKEN`, `SECRET`, `PASS`, `KEY`, `AUTH`, `CREDENTIAL` or `SIGNATURE`.
 - `run_if`: a command, or a list of commands, that signalbox runs first. If one of them fails, signalbox skips the task, for example `run_if: mountpoint -q /mnt/backup`. A skip is not a failure.
 - `overlap`: what to do when the task must start while its last run is still running. `skip` (the default) does not start it. `wait` waits for the last run to end, but not longer than the time limit of the task. If the last run does not end in that time, signalbox skips this run. `allow` starts a second copy.
+- `root`: `true` runs the command (and its `run_if` checks) as root. Refer to "Tasks That Need Root" below.
 - `platforms`: the systems on which the task runs, `darwin` (macOS) or `linux`, for example `platforms: [linux]`. On other systems, signalbox skips the task and does not show it.
 - `log_limit`: the rule to delete old logs. `type: count` keeps the N newest logs. `type: age` keeps the logs of the last N days. `type: size` keeps the newest logs that fit in N MB.
 - `alerts`: the patterns to find in the output. Refer to "Alerting" below.
 
 Commands get no input (stdin is `/dev/null`). Thus, a command that asks for input stops with an error immediately. It does not wait until the time limit.
+
+### Tasks That Need Root
+
+Some checks need root, for example `smartctl -H` or `btrfs device stats`. You can do this in two ways:
+
+- **No password:** write `sudo -n /usr/bin/smartctl -H /dev/nvme0n1` in the command, and add a sudoers rule that lets you run exactly that command without a password (`sudo visudo -f /etc/sudoers.d/signalbox`). Use `-n`: without it, a scheduled run has no terminal for the password, and on a system with a fingerprint reader sudo can wait for a finger until the time limit. `signalbox validate` warns about `sudo` without `-n`.
+- **You approve each run:** set `root: true` on the task, and write the command without `sudo`. cron and systemd never run a group with such a task (`export-cron` and `export-systemd` skip it). If an older cron line or timer still runs it, signalbox does not run the group and does not record it as failed; run `signalbox export-cron --all --install` to remove the old line. When the group is due, the tray and `signalbox status` show it as **waiting** (yellow), and the tray sends a notification. Click it in the tray menu, or run `signalbox run-root`: a terminal shows the commands, their `run_if` checks and the names of their variables, and sudo asks one time for all of them.
+
+A root command gets root's environment from sudo, plus only the task's own `env` and `env_file` variables, not your `HOME` or `PATH`. Signalbox still writes the logs and the status as you, so no file in the signalbox home belongs to root. The root tasks of a parallel group run one at a time.
 
 **How to organize the files:** you can put tasks in different files by function (`basic.yaml`, `backup.yaml`), by environment (`production.yaml`, `staging.yaml`), or by team.
 

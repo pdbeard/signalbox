@@ -155,6 +155,9 @@ def validate_task_for_run(task):
         if _invalid_number(timeout):
             errors.append(f"{label} has invalid timeout (must be a number >= 0, got {timeout!r})")
 
+    if "root" in task and not isinstance(task["root"], bool):
+        errors.append(f"{label} 'root' must be true or false, got {task['root']!r}")
+
     if "cwd" in task and not isinstance(task["cwd"], str):
         errors.append(f"{label} 'cwd' must be a path string")
 
@@ -213,6 +216,34 @@ def _run_condition_errors(task, label):
         if not isinstance(platforms, list) or not platforms or any(p not in PLATFORMS for p in platforms):
             errors.append(f"{label} 'platforms' must be a list of {', '.join(PLATFORMS)}, got {platforms!r}")
     return errors
+
+
+# sudo options that take a value, so the word after them is not the command
+SUDO_VALUE_OPTIONS = {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-R"}
+
+
+def prompting_sudo(command):
+    """True if the command calls sudo without -n, so that sudo may ask for a password.
+
+    A scheduled run has no terminal: such a sudo fails, or on a system with a
+    fingerprint reader may wait for a finger until the task times out.
+    """
+    words = command.split()
+    for i, word in enumerate(words):
+        if word.rsplit("/", 1)[-1] != "sudo":
+            continue
+        options = []
+        rest = iter(words[i + 1 :])
+        for option in rest:
+            if not option.startswith("-") or option == "--":
+                break
+            options.append(option)
+            if option in SUDO_VALUE_OPTIONS:
+                next(rest, None)
+        non_interactive = any(o == "--non-interactive" or (not o.startswith("--") and "n" in o[1:]) for o in options)
+        if not non_interactive:
+            return True
+    return False
 
 
 def validate_log_limit(log_limit, label):
@@ -412,6 +443,13 @@ def _validate_tasks(result):
     if duplicates:
         result.errors.append("Duplicate task names: {}".format(", ".join(duplicates)))
 
+    for task in tasks:
+        if isinstance(task, dict) and isinstance(task.get("command"), str) and prompting_sudo(task["command"]):
+            result.warnings.append(
+                f"Task '{task.get('name')}' runs sudo without -n: a scheduled run cannot type a password."
+                " Use 'sudo -n' with a sudoers rule, or 'root: true' (run with: signalbox run-root)"
+            )
+
     if get_config_value("validation.warn_unused_tasks", True) and config.get("groups"):
         used_tasks = set()
         for group in config["groups"]:
@@ -474,6 +512,10 @@ def _validate_global_config(result):
     poll_interval = get_config_value("tray.poll_interval", 30)
     if _invalid_whole_number(poll_interval, minimum=1):
         result.errors.append(f"tray.poll_interval must be a whole number >= 1, got {poll_interval!r}")
+
+    terminal = get_config_value("tray.terminal", "")
+    if not isinstance(terminal, str):
+        result.errors.append(f"tray.terminal must be a command (text), got {terminal!r}")
 
     for key in BOOLEAN_SETTINGS:
         value = get_config_value(key)

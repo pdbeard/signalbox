@@ -240,6 +240,12 @@ def find_entry(config, kind, name):
     return next((e for e in config.get(kind, []) if isinstance(e, dict) and e.get("name") == name), None)
 
 
+def needs_root(group, config):
+    """True if a task of the group has root: true: cron cannot run it, only `signalbox run-root` (asks sudo)."""
+    names = group.get("tasks") if isinstance(group.get("tasks"), list) else []
+    return any((find_entry(config, "tasks", name) or {}).get("root") is True for name in names)
+
+
 def config_sources():
     """Return (directory, kind, is_catalog) for each enabled task/group directory."""
     return _default_config_manager.config_sources()

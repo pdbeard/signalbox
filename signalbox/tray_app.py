@@ -1,8 +1,10 @@
-"""Signalbox tray icon: a read-only status monitor.
+"""Signalbox tray icon: a status monitor.
 
-The tray never runs tasks. cron/systemd run them and the CLI records each run in
+The tray never runs tasks itself. cron/systemd run them and the CLI records each run in
 runtime/; every tray.poll_interval seconds the tray reads that state again and
-shows it (see tray_status.compute_status for what each colour means).
+shows it (see tray_status.compute_status for what each colour means). For a group that
+is overdue or waiting for root, the tray can open a terminal in which the user runs
+`signalbox run-overdue` or `signalbox run-root` (and answers sudo there).
 """
 
 import argparse
@@ -29,7 +31,7 @@ from .config import find_config_home, get_config_value
 from .log_manager import get_latest_log
 from .notifications import send_notification
 from .runtime import load_tray_state, save_tray_state, set_tray_setting, setting_with_tray_override
-from .tray_status import read_status
+from .tray_status import read_status, terminal_command
 from .validator import _invalid_whole_number
 
 ICON_DIR = Path(__file__).parent / "icons"
@@ -37,7 +39,16 @@ ICON_DIR = Path(__file__).parent / "icons"
 NOTIFICATION_SETTINGS = ("alerts.notifications.enabled", "group_notifications.enabled")
 # Menu row colours, matching the tray icon tiles; grey is for "never run" and skipped on purpose
 TILE_COLOURS = {"green": "#22C55E", "yellow": "#EAB308", "red": "#EF4444", "grey": "#94A3B8"}
-STATUS_TILES = {"success": "green", "failed": "red", "partial": "red", "alert": "red", "overdue": "yellow"}
+STATUS_TILES = {
+    "success": "green",
+    "failed": "red",
+    "partial": "red",
+    "alert": "red",
+    "overdue": "yellow",
+    "waiting": "yellow",
+}
+# What a click on an overdue or waiting group runs in a terminal
+CATCH_UP_COMMANDS = {"overdue": "run-overdue", "waiting": "run-root"}
 _tiles = {}
 
 
@@ -79,7 +90,7 @@ class SignalboxTray:
         # Set from the menu's signals: on Linux the panel draws the menu, so QMenu.isVisible() stays False
         self.menu_open = False
         self.status = None
-        self.overdue_seen = set()
+        self.late_seen = set()
 
         self.timer = QTimer()
         self.timer.timeout.connect(self.refresh)
@@ -106,30 +117,46 @@ class SignalboxTray:
             return
         self.tray.setIcon(QIcon(str(ICON_DIR / f"{self.status['colour']}.png")))
         self.tray.setToolTip(self.status["tooltip"])
-        self._notify_new_overdue()
+        self._notify_new_late()
         self.menu = self._build_menu(self.status)
         self.tray.setContextMenu(self.menu)
         if self.verbose:
             print(f"[tray] {self.status['colour']}: {self.status['tooltip']}")
 
-    def _notify_new_overdue(self):
-        """Notify once when a group becomes overdue: a run that never started sends no other notification."""
-        overdue = {name for _, name, _, row_status in self.status["groups"] if row_status == "overdue"}
-        new = sorted(overdue - self.overdue_seen)
-        self.overdue_seen = overdue  # a group that recovers and is late again notifies again
-        if new and setting_with_tray_override("group_notifications.enabled", True):
-            send_notification("signalbox: group overdue", f"Did not run when due: {', '.join(new)}")
+    def _notify_new_late(self):
+        """Notify once when a group becomes overdue or waiting: a run that never started sends no other notification."""
+        late = {
+            (name, row_status) for _, name, _, row_status in self.status["groups"] if row_status in CATCH_UP_COMMANDS
+        }
+        new = late - self.late_seen
+        self.late_seen = late  # a group that recovers and is late again notifies again
+        if not new or not setting_with_tray_override("group_notifications.enabled", True):
+            return
+        overdue = sorted(name for name, row_status in new if row_status == "overdue")
+        waiting = sorted(name for name, row_status in new if row_status == "waiting")
+        if overdue:
+            send_notification("signalbox: group overdue", f"Did not run when due: {', '.join(overdue)}")
+        if waiting:
+            send_notification(
+                "signalbox: waiting for you",
+                f"Needs root: {', '.join(waiting)}. Click it in the tray menu to run it in a terminal.",
+            )
 
     def _build_menu(self, status):
         """Summary, then what needs attention, then each group with its tasks in a submenu, then actions."""
         menu = QMenu()
         attention = {name: colour for colour, name, _ in status["attention"]}
         task_names = {row[1] for row in status["tasks"] if row[3] != "never"}
+        # Overdue and waiting groups: a click opens a terminal that runs just that group
+        late_groups = {row[1]: row[3] for row in status["groups"] if row[3] in CATCH_UP_COMMANDS}
 
         def add_row(parent, colour, name, detail):
-            """One row with a coloured tile; a task that ran opens its latest log when clicked."""
+            """One row with a coloured tile; a task that ran opens its latest log, a late group a terminal."""
             action = QAction(_tile(colour), f"{name}  ·  {detail}" if detail else name, parent)
-            if name in task_names:
+            if name in late_groups:
+                command = [CATCH_UP_COMMANDS[late_groups[name]], name]
+                action.triggered.connect(lambda _checked, c=command: self._run_in_terminal(c))
+            elif name in task_names:
                 action.triggered.connect(lambda _checked, n=name: self._open_latest_log(n))
             else:
                 action.setEnabled(False)
@@ -147,6 +174,11 @@ class SignalboxTray:
             menu.addSection("Needs attention")
             for colour, name, reason in status["attention"]:
                 add_row(menu, colour, name, _shorten(reason))
+            waiting = [name for name, row_status in late_groups.items() if row_status == "waiting"]
+            if len(waiting) > 1:
+                run_all = QAction(f"Run all {len(waiting)} waiting groups in a terminal…", menu)
+                run_all.triggered.connect(lambda: self._run_in_terminal(["run-root"]))
+                menu.addAction(run_all)
 
         if status["groups"]:
             menu.addSection("Groups")
@@ -201,6 +233,20 @@ class SignalboxTray:
     def _menu_closed(self):
         self.menu_open = False
         QTimer.singleShot(100, self.refresh)
+
+    def _run_in_terminal(self, args):
+        """Open a terminal that runs `signalbox ARGS`; with no terminal found, copy the command instead."""
+        argv = terminal_command(args)
+        if argv:
+            try:
+                subprocess.Popen(argv, start_new_session=True)
+                return
+            except OSError as e:
+                if self.verbose:
+                    print(f"[tray] cannot open a terminal: {e}", file=sys.stderr)
+        command = "signalbox " + " ".join(args)
+        QApplication.clipboard().setText(command)
+        send_notification("signalbox: no terminal found", f"Set tray.terminal in signalbox.yaml. Copied: {command}")
 
     def _open_latest_log(self, task_name):
         log_path, exists = get_latest_log(task_name)

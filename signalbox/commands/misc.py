@@ -1,4 +1,5 @@
-# Root-level commands: init, list-schedules, export-systemd, export-cron, notify-test, alerts
+# Root-level commands: init, list-schedules, export-systemd, export-cron, notify-test, alerts, status,
+# run-overdue, run-root
 import os
 import shutil
 import sys
@@ -6,12 +7,12 @@ from datetime import datetime
 
 import click
 
-from ..config import load_config, find_init_home, find_entry
+from ..config import load_config, find_init_home, find_entry, needs_root
 from .. import exporters
 from .. import notifications
 from .. import alerts
 from ..helpers import format_timestamp, display_time
-from ..exceptions import ValidationError
+from ..exceptions import ValidationError, SignalboxError
 from ..validator import validate_run_settings
 from .utils import handle_exceptions, no_config_message
 
@@ -120,7 +121,11 @@ def list_schedules():
 @click.option("--user", is_flag=True, help="Make a user unit (not a system unit)")
 def export_systemd(group_name, user):
     """Generate systemd service and timer files for a scheduled group."""
-    group = find_entry(load_config(), "groups", group_name)
+    config = load_config()
+    group = find_entry(config, "groups", group_name)
+    if group and needs_root(group, config):
+        click.echo(f"Error: {ROOT_NOT_SCHEDULED.format(name=group_name)}", err=True)
+        sys.exit(1)
 
     result = exporters.export_systemd(group, group_name, user=user)
 
@@ -161,9 +166,18 @@ def export_cron(group_name, export_all, install):
     config = load_config()
     if export_all:
         names = [g["name"] for g in config.get("groups", []) if isinstance(g, dict) and "schedule" in g]
-        if not names:
+        # cron cannot answer sudo; with --install, their old lines are removed like any group not exported
+        root_groups = [n for n in names if needs_root(find_entry(config, "groups", n), config)]
+        names = [n for n in names if n not in root_groups]
+        for name in root_groups:
+            click.echo(f"Skipped {name}: it has root tasks; run it with: signalbox run-root")
+        if not names and not root_groups:
             click.echo("No scheduled groups defined.")
     else:
+        group = find_entry(config, "groups", group_name)
+        if group and needs_root(group, config):
+            click.echo(f"Error: {ROOT_NOT_SCHEDULED.format(name=group_name)}", err=True)
+            sys.exit(1)
         names = [group_name]
 
     results = []
@@ -202,6 +216,12 @@ def export_cron(group_name, export_all, install):
     else:
         for result in results:
             click.echo(result.cron_entry)
+
+
+ROOT_NOT_SCHEDULED = (
+    "Group '{name}' has tasks with root: true, and cron or systemd cannot answer sudo."
+    " When it is due, the tray shows it as waiting. Run it with: signalbox run-root {name}"
+)
 
 
 @click.command(short_help="Send a test desktop notification.")
@@ -281,6 +301,7 @@ ROW_COLOURS = {
     "partial": "red",
     "alert": "red",
     "overdue": "yellow",
+    "waiting": "yellow",
     "skipped": "bright_black",
 }
 
@@ -294,7 +315,8 @@ def status():
     \b
     Exit codes (for scripts and monitoring tools such as Nagios):
       0  all OK
-      1  a scheduled group is overdue, a task raised a warning alert,
+      1  a scheduled group is overdue or waiting for root (run-root),
+         a task raised a warning alert,
          or a task skipped too many runs
       2  something failed, or raised a critical alert
       3  no configuration (run: signalbox init)
@@ -330,22 +352,21 @@ def status():
 
 
 @click.command(name="run-overdue", short_help="Run the scheduled groups that missed their time.")
+@click.argument("names", nargs=-1)
 @handle_exceptions
-def run_overdue():
-    """Run each scheduled group that did not run when it was due.
+def run_overdue(names):
+    """Run each scheduled group that did not run when it was due (or only NAMES, if given).
 
     For example, cron does not run a job while the computer is asleep. Set
     scheduling.catch_up_minutes and run `signalbox export-cron --all --install`
     to let cron run this command regularly. A group counts as overdue by the same
     rule as in the tray and `signalbox status`, so a group that cron just ran is
-    not run again.
+    not run again. Groups with root tasks are not overdue but waiting: see run-root.
     """
     import fcntl
 
     from ..config import resolve_path
     from ..tray_status import read_status
-    from .group import run_group
-    from ..exceptions import SignalboxError
 
     # One catch-up at a time: a group is recorded only when it ends, so a second catch-up
     # that starts while a slow group still runs would see it as overdue and start it again
@@ -359,12 +380,24 @@ def run_overdue():
         return
 
     overdue = [name for _icon, name, _detail, status in read_status()["groups"] if status == "overdue"]
+    for name in names:
+        if name not in overdue:
+            click.echo(f"{name} is not overdue.")
+    overdue = [name for name in overdue if name in names] if names else overdue
     if not overdue:
-        click.echo("No group is overdue.")
+        if not names:
+            click.echo("No group is overdue.")
         return
+    _run_groups(overdue, "Catching up")
+
+
+def _run_groups(names, label):
+    """Run each group with run_group; exit 1 if any of them failed."""
+    from .group import run_group
+
     failed = []
-    for name in overdue:
-        click.echo(f"\nCatching up: {name}")
+    for name in names:
+        click.echo(f"\n{label}: {name}")
         try:
             status = run_group(name)
         except SignalboxError as e:
@@ -375,3 +408,62 @@ def run_overdue():
     if failed:
         click.echo(f"\n{len(failed)} group(s) failed: {', '.join(failed)}", err=True)
         sys.exit(1)
+
+
+@click.command(name="run-root", short_help="Run the groups with root tasks that are waiting (asks sudo once).")
+@click.argument("names", nargs=-1)
+@handle_exceptions
+def run_root(names):
+    """Run the scheduled groups with root tasks (root: true) that are due, or the groups NAMES now.
+
+    cron and systemd never run these groups, since sudo can ask only in a terminal.
+    When one is due, the tray and `signalbox status` show it as waiting. This command
+    shows everything that will run as root (commands, run_if checks, the names of the
+    variables they get) and asks first; then sudo asks once for all of them.
+    """
+    from .. import root_runner
+    from ..tray_status import read_status
+    from ..exceptions import GroupNotFoundError
+    from ..helpers import did_you_mean
+
+    if not root_runner.has_terminal():
+        raise SignalboxError(f"run-root needs a terminal: {root_runner.NO_TERMINAL}")
+    config = load_config()
+    if names:
+        all_groups = [g.get("name") for g in config.get("groups", []) if isinstance(g, dict)]
+        for name in names:
+            group_item = find_entry(config, "groups", name)
+            if not group_item:
+                raise GroupNotFoundError(name, did_you_mean(name, all_groups))
+            if not needs_root(group_item, config):
+                raise SignalboxError(f"Group '{name}' has no root tasks. Run it with: signalbox group run {name}")
+        groups = list(names)
+    else:
+        groups = [name for _icon, name, _detail, status in read_status()["groups"] if status == "waiting"]
+        if not groups:
+            click.echo("No group is waiting for root.")
+            return
+
+    click.echo("These commands run as root:")
+    for name in groups:
+        for task_name in find_entry(config, "groups", name).get("tasks", []):
+            task_item = find_entry(config, "tasks", task_name) or {}
+            if task_item.get("root") is not True:
+                continue
+            click.echo(f"  {name} / {task_name}:")
+            run_if = task_item.get("run_if") or []
+            for label, text in [("", task_item.get("command", ""))] + [
+                ("run_if: ", check) for check in ([run_if] if isinstance(run_if, str) else run_if)
+            ]:
+                for line in str(text).strip().splitlines():
+                    click.echo(f"      {label}{line}")
+            # Variables change what a command does (LD_PRELOAD, PATH): show which ones it gets
+            if task_item.get("env"):
+                click.echo(f"      env: {', '.join(str(k) for k in task_item['env'])}")
+            if task_item.get("env_file"):
+                click.echo(f"      env_file: {task_item['env_file']}")
+    if not click.confirm("Run them?"):
+        click.echo("Nothing ran.")
+        return
+    root_runner.start()
+    _run_groups(groups, "Running")

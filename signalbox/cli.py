@@ -18,12 +18,13 @@ from .commands.misc import (
     alerts_cmd,
     status,
     run_overdue,
+    run_root,
 )
 
 # The commands in the help, by what people want to do (click lists them alphabetically otherwise)
 HELP_SECTIONS = (
     ("Get started", ("init", "validate")),
-    ("Run", ("run", "task", "group", "run-overdue")),
+    ("Run", ("run", "task", "group", "run-overdue", "run-root")),
     ("Check", ("status", "list", "log", "alerts")),
     ("Schedule", ("list-schedules", "export-cron", "export-systemd")),
     ("Configure", ("config", "notify-test")),
@@ -102,6 +103,7 @@ cli.add_command(notify_test)
 cli.add_command(alerts_cmd, name="alerts")
 cli.add_command(status)
 cli.add_command(run_overdue)
+cli.add_command(run_root)
 
 
 # Root-level shortcuts for frequently used commands

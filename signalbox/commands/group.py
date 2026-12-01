@@ -4,7 +4,7 @@ from datetime import datetime
 
 import click
 
-from ..config import load_config, find_entry
+from ..config import load_config, find_entry, needs_root
 from ..executor import run_group_parallel, run_group_serial
 from ..cron import describe
 from ..exporters import get_schedule_string
@@ -65,6 +65,15 @@ def run_group(name):
         if group_source_file:
             save_group_runtime_state(name, group_source_file, format_timestamp(datetime.now()), "failed", 0, 0, 0)
         raise ValidationError("; ".join(errors))
+    from .. import root_runner
+
+    if needs_root(group_item, config) and not root_runner.has_terminal():
+        # e.g. a cron line from before the group got a root task: not recorded, so the tray shows it as waiting
+        click.echo(
+            f"Group {name} not run: it has root tasks, and {root_runner.NO_TERMINAL} To remove an old"
+            " cron line for it: signalbox export-cron --all --install"
+        )
+        return "skipped"
     execution_mode = group_item.get("execution", "serial")
     stop_on_error = group_item.get("stop_on_error", False)
     click.echo(f"Running group {name}: {group_item['description']}")

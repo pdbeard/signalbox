@@ -181,7 +181,7 @@ def prepare_run(task):
 
     The one place that turns a task entry into a run, so a run and any preview of it agree.
     The environment is signalbox's own, then the env_file, then 'env' (whose values can use
-    $VAR from the two before). 'secrets' are the values to mask in logs: the variables listed
+    $VAR from the two before). A root: true task keeps only its own variables (see _runner). 'secrets' are the values to mask in logs: the variables listed
     in 'mask', and the task's own variables (env_file or env) whose names look secret.
 
     Raises:
@@ -202,7 +202,20 @@ def prepare_run(task):
         own.append(key)
     to_mask = set(task.get("mask") or []) | {key for key in own if SECRET_NAME_PATTERN.search(key)}
     secrets = [env[key] for key in to_mask if key in env]
-    return {"command": task["command"], "cwd": cwd, "env": env, "secrets": secrets}
+    root = task.get("root") is True
+    if root:
+        # root_runner adds these to root's own environment: a root command never gets the user's HOME or PATH
+        env = {key: env[key] for key in own}
+    return {"command": task["command"], "cwd": cwd, "env": env, "secrets": secrets, "root": root}
+
+
+def _runner(run):
+    """run_command, or for a root: true task the same call through the one sudo session (root_runner)."""
+    if run["root"]:
+        from . import root_runner
+
+        return root_runner.run
+    return run_command
 
 
 def _names(config, kind):
@@ -289,7 +302,7 @@ def _run_if_failure(task, run):
     checks = task.get("run_if") or []
     for check in [checks] if isinstance(checks, str) else checks:
         try:
-            result = run_command(check, timeout=RUN_IF_TIMEOUT, cwd=run["cwd"], env=run["env"])
+            result = _runner(run)(check, timeout=RUN_IF_TIMEOUT, cwd=run["cwd"], env=run["env"])
         except subprocess.TimeoutExpired:
             return f"run_if timed out after {RUN_IF_TIMEOUT}s: {check}"
         if result.returncode in CANNOT_RUN_CODES:
@@ -333,7 +346,7 @@ def _execute(task, name, config, run):
     log_file = get_log_path(name, timestamp)
 
     try:
-        result = run_command(run["command"], timeout=timeout, cwd=run["cwd"], env=run["env"])
+        result = _runner(run)(run["command"], timeout=timeout, cwd=run["cwd"], env=run["env"])
     except subprocess.TimeoutExpired as e:
         # Log, check alerts on the partial output and record the failure like
         # any other run. The return code is how the stop ended it: -15 (SIGTERM) or -9 (SIGKILL).

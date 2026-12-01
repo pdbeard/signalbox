@@ -74,7 +74,7 @@ An autouse fixture in `tests/conftest.py` points every test at a temporary `SIGN
 | `commands/group.py` | `group run`, `group list` |
 | `commands/log.py` | `log show/history/list/tail/clear` |
 | `commands/config.py` | `config show/path/check-permissions/validate` |
-| `commands/misc.py` | `init`, `list-schedules`, `export-systemd`, `export-cron [--install]`, `notify-test`, `alerts`, `status` |
+| `commands/misc.py` | `init`, `list-schedules`, `export-systemd`, `export-cron [--install]`, `notify-test`, `alerts`, `status`, `run-overdue`, `run-root` |
 | `commands/utils.py` | `handle_exceptions` decorator, output preview helper |
 
 ### Core Modules (`signalbox/`)
@@ -84,13 +84,14 @@ An autouse fixture in `tests/conftest.py` points every test at a temporary `SIGN
 | `config.py` | `ConfigManager` class + module-level convenience functions; loads global config + all task/group YAML files from the config directory |
 | `validator.py` | `validate_task`/`validate_group` per-entry checks (also run before execution) plus cross-file checks: duplicates, missing task references, cron expressions |
 | `executor.py` | Runs shell commands via `subprocess.run(shell=True)`, captures output, applies timeouts (per-task `timeout:` overrides `execution.default_timeout`) |
+| `root_runner.py` | Runs `root: true` commands in one helper process started with sudo (one prompt per run, terminal only); logs and state stay with the user |
 | `log_manager.py` | Writes logs to `logs/<task>/<timestamp>.log`, handles rotation by count, age or size |
 | `alerts.py` | Matches regex patterns against task output, appends to `logs/<task>/alerts/alerts.jsonl` |
 | `notifications.py` | Sends desktop notifications on alert/failure |
 | `runtime.py` | Reads/writes `runtime/tasks/` and `runtime/groups/` state files (last_run, last_status) |
 | `exporters.py` | Generates systemd service/timer files and crontab entries for groups with `schedule` field |
 | `cron.py` | The one cron parser: `schedule_error` (used by validate and the exporters) and `last_due_time` (used by the tray) |
-| `tray_status.py` | Qt-free logic behind the tray and `signalbox status`: icon colour, menu rows, "overdue" detection for scheduled groups |
+| `tray_status.py` | Qt-free logic behind the tray and `signalbox status`: icon colour, menu rows, "overdue" and "waiting" (root groups) detection, which terminal the tray opens |
 | `cli_output.py` | Rich-based terminal output (tables, status colours) for all CLI commands |
 
 ### Configuration Discovery Order
@@ -114,5 +115,6 @@ CLI command → `config.py` (load) → `validator.py` (validate) → `executor.p
 - Task and group names become paths, so they must match `helpers.NAME_PATTERN`; `check_name()` guards every path built from a name
 - No built-in scheduler daemon: scheduling is exported to systemd/cron
 - PyQt6 is an optional extra (`[tray]`), not a hard dependency
-- The tray app is a read-only monitor (it never runs tasks); it polls runtime state on a configurable interval (default 30s)
+- The tray app never runs tasks itself; it polls runtime state on a configurable interval (default 30s). It may open a terminal in which the user runs a signalbox command (`run-overdue`, `run-root`)
+- `root: true` tasks are never run unattended: cron/systemd exports skip their groups, the tray shows them as "waiting", and `run-root` runs them after one sudo prompt
 - Developer notes and planning scratch files live in `notes/` (not shipped)

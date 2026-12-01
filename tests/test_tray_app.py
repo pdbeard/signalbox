@@ -151,3 +151,32 @@ def test_mark_all_as_unseen_undoes_mark_all_as_seen(home):
     next(a for a in tray.menu.actions() if a.text() == "Mark all as unseen").trigger()
     assert tray.status["colour"] == "red"
     assert any(a.text() == "Mark all as seen" and a.isEnabled() for a in tray.menu.actions())
+
+
+def test_a_waiting_root_group_opens_a_terminal_running_run_root(home, monkeypatch):
+    home.write_tasks(
+        [{"name": "ok", "command": "true", "root": True}, {"name": "ok2", "command": "true", "root": True}]
+    )
+    home.write_groups(
+        [
+            {"name": "every15", "tasks": ["ok"], "schedule": "*/15 * * * *"},
+            {"name": "hourly", "tasks": ["ok2"], "schedule": "0 * * * *"},
+        ]
+    )
+    home.write_settings({"group_notifications": {"enabled": True}})
+    launched, notified = [], []
+    monkeypatch.setattr(tray_app.subprocess, "Popen", lambda argv, **_: launched.append(argv))
+    monkeypatch.setattr(tray_app, "terminal_command", lambda args: ["term"] + args)
+    monkeypatch.setattr(tray_app, "send_notification", lambda title, message: notified.append(title))
+
+    tray = tray_app.SignalboxTray()
+
+    assert tray.status["colour"] == "yellow" and notified == ["signalbox: waiting for you"]
+    row = next(a for a in tray.menu.actions() if a.text().startswith("every15  ·  needs root"))
+    row.trigger()
+    next(a for a in tray.menu.actions() if a.text().startswith("Run all 2 waiting")).trigger()
+    assert launched == [["term", "run-root", "every15"], ["term", "run-root"]]
+
+    monkeypatch.setattr(tray_app, "terminal_command", lambda args: None)  # no terminal: copy the command
+    row.trigger()
+    assert tray_app.QApplication.clipboard().text() == "signalbox run-root every15"

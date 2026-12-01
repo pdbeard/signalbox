@@ -6,18 +6,42 @@ so a scheduled group that missed its last due time counts as overdue.
 """
 
 import os
+import platform
+import shlex
+import shutil
 from datetime import datetime, timedelta
 
 from .alerts import load_alerts
-from .config import load_config, get_config_value
+from .config import load_config, get_config_value, find_config_home, needs_root
 from .cron import last_due_time, next_due_time
-from .exporters import get_schedule_string
+from .exporters import get_schedule_string, get_signalbox_command
 from .helpers import parse_timestamp, on_this_platform
 from .runtime import filter_runtime_to_config, load_runtime_state, load_tray_state
 
 # How late a scheduled group may be before it is overdue, on top of its last run time
 OVERDUE_GRACE = timedelta(minutes=5)
-ICONS = {"success": "✓", "failed": "✗", "partial": "✗", "alert": "✗", "overdue": "⚠", "never": "–", "skipped": "○"}
+ICONS = {
+    "success": "✓",
+    "failed": "✗",
+    "partial": "✗",
+    "alert": "✗",
+    "overdue": "⚠",
+    "waiting": "⚠",
+    "never": "–",
+    "skipped": "○",
+}
+# How to give each terminal the command to run: first found wins (after tray.terminal and $TERMINAL)
+TERMINALS = (
+    ("xdg-terminal-exec", []),
+    ("foot", []),
+    ("kitty", []),
+    ("ghostty", ["-e"]),
+    ("alacritty", ["-e"]),
+    ("wezterm", ["start", "--"]),
+    ("konsole", ["-e"]),
+    ("gnome-terminal", ["--"]),
+    ("xterm", ["-e"]),
+)
 
 
 def _when(value):
@@ -51,18 +75,23 @@ def _clock(when, now):
     return f"{when:%a %H:%M}" if abs((when.date() - now.date()).days) < 7 else f"{when:%a %d %b %H:%M}"
 
 
-def _group_row(group, state, last_run, now):
+def _group_row(group, state, last_run, now, root=False):
     """(status, detail, due) for one configured group; a scheduled group also says when it runs next.
 
-    due is the missed due time of an overdue group, else None.
+    due is the missed due time of an overdue or waiting group, else None. A root group
+    (see config.needs_root) is never run by cron, so when it is due it is "waiting" for
+    `signalbox run-root`, also before its first run.
     """
     schedule = get_schedule_string(group) if "schedule" in group else ""
     upcoming = next_due_time(schedule, now) if schedule else None
     next_text = f", next {_clock(upcoming, now)}" if upcoming else ""
-    if last_run is None:
-        return "never", "never run" + next_text, None
     grace = OVERDUE_GRACE + timedelta(seconds=state.get("execution_time_seconds") or 0)
     due = last_due_time(schedule, now - grace) if schedule else None
+    if root and due is not None and (last_run is None or last_run < due):
+        ran = f", last ran {ago(last_run, now)}" if last_run else ""
+        return "waiting", f"needs root: was due {_clock(due, now)}{ran}{next_text}", due
+    if last_run is None:
+        return "never", "never run" + next_text, None
     if due is not None and last_run < due:
         return "overdue", f"overdue: was due {_clock(due, now)}, last ran {ago(last_run, now)}{next_text}", due
     return state.get("last_status", "never"), ago(last_run, now) + next_text, None
@@ -80,7 +109,7 @@ def compute_status(config, runtime_state, ignore_failures_before=0, now=None, sk
 
     Red: a task or group failed, or a task's latest run raised a critical alert, or a
     config file does not load (its tasks and groups would otherwise just vanish).
-    Yellow: nothing failed, but a scheduled group is overdue, a task's latest run raised a
+    Yellow: nothing failed, but a scheduled group is overdue or waiting for root, a task's latest run raised a
     warning alert, or a task skipped skip_warn_after runs in a row (0 = never warn).
     Failures and alerts from runs before ignore_failures_before ("Mark all as seen") do not count.
     Green: everything else. A task or group that never ran, or that was skipped on
@@ -97,7 +126,7 @@ def compute_status(config, runtime_state, ignore_failures_before=0, now=None, sk
     """
     now = now or datetime.now()
     ignore_before = datetime.fromtimestamp(ignore_failures_before or 0)
-    failed, overdue, skipping, warned, rows = [], [], [], [], {"groups": [], "tasks": []}
+    failed, overdue, waiting, skipping, warned, rows = [], [], [], [], [], {"groups": [], "tasks": []}
     attention = []
 
     for kind in ("groups", "tasks"):
@@ -109,7 +138,7 @@ def compute_status(config, runtime_state, ignore_failures_before=0, now=None, sk
             last_run = _when(state.get("last_run"))
             latest_alerts, due = [], None
             if kind == "groups":
-                status, detail, due = _group_row(entry, state, last_run, now)
+                status, detail, due = _group_row(entry, state, last_run, now, needs_root(entry, config))
             elif last_run:
                 status, detail = state.get("last_status", "never"), ago(last_run, now)
             else:
@@ -147,6 +176,9 @@ def compute_status(config, runtime_state, ignore_failures_before=0, now=None, sk
             elif status == "overdue":
                 overdue.append(name)
                 attention.append(("yellow", name, f"overdue: was due {_clock(due, now)}"))
+            elif status == "waiting":
+                waiting.append(name)
+                attention.append(("yellow", name, f"needs root: was due {_clock(due, now)}"))
             rows[kind].append((ICONS.get(status, "?"), name, detail, status))
 
     # A config file that does not load hides its tasks and groups: never report that as green
@@ -156,12 +188,13 @@ def compute_status(config, runtime_state, ignore_failures_before=0, now=None, sk
     attention += [("red", name, "cannot load this file") for name in load_errors]
     if failed:
         colour = "red"
-    elif overdue or skipping or warned:
+    elif overdue or waiting or skipping or warned:
         colour = "yellow"
     else:
         colour = "green"
     problems = [f"{len(failed)} failed: {', '.join(failed)}"] if failed else []
     problems += [f"{len(overdue)} overdue: {', '.join(overdue)}"] if overdue else []
+    problems += [f"{len(waiting)} waiting for root: {', '.join(waiting)}"] if waiting else []
     problems += [f"{len(skipping)} skipped repeatedly: {', '.join(skipping)}"] if skipping else []
     problems += [f"{len(warned)} with warnings: {', '.join(warned)}"] if warned else []
     anything_ran = any(row[3] != "never" for kind_rows in rows.values() for row in kind_rows)
@@ -169,7 +202,8 @@ def compute_status(config, runtime_state, ignore_failures_before=0, now=None, sk
         tooltip = "signalbox: " + "; ".join(problems)
     else:
         tooltip = "signalbox: all OK" if anything_ran else "signalbox: nothing has run yet"
-    counts = [(len(failed), "failed"), (len(overdue), "late"), (len(skipping), "skipping"), (len(warned), "warning")]
+    counts = [(len(failed), "failed"), (len(overdue), "late"), (len(waiting), "waiting")]
+    counts += [(len(skipping), "skipping"), (len(warned), "warning")]
     counts = [f"{n} {word}{'s' if word == 'warning' and n > 1 else ''}" for n, word in counts if n]
     summary = ", ".join(counts) or ("All OK" if anything_ran else "Nothing has run yet")
     attention.sort(key=lambda item: item[0] != "red")  # failures first; sort is stable
@@ -198,6 +232,45 @@ def _alert_message(alerts, severity):
     return (
         next((str(a.get("message") or "") for a in alerts if a.get("severity") == severity), "") or f"{severity} alert"
     )
+
+
+def terminal_command(args):
+    """The command that opens a terminal running `signalbox ARGS`, as a list for Popen, or None if none is found.
+
+    The terminal is tray.terminal (a command with {command} where the command goes,
+    else at the end), then $TERMINAL, then the first known terminal that is installed.
+    The terminal stays open at the end, so the output can be read.
+    """
+    home = shlex.quote(find_config_home())
+    script = (
+        f"cd {home} && SIGNALBOX_HOME={home} {get_signalbox_command()} {shlex.join(args)};"
+        " echo; printf 'Press Enter to close. '; read -r _"
+    )
+    inner = ["sh", "-c", script]
+    template = get_config_value("tray.terminal", "")  # fallback matches the shipped signalbox.yaml
+    if isinstance(template, str) and template.strip():
+        words = shlex.split(template)
+        if "{command}" not in words:
+            return words + inner
+        at = words.index("{command}")
+        return words[:at] + inner + words[at + 1 :]
+    if platform.system() == "Darwin":
+        quoted = script.replace("\\", "\\\\").replace('"', '\\"')
+        return [
+            "osascript",
+            "-e",
+            f'tell application "Terminal" to do script "{quoted}"',
+            "-e",
+            'tell application "Terminal" to activate',
+        ]
+    known = dict(TERMINALS)
+    chosen = os.environ.get("TERMINAL", "")
+    if chosen and shutil.which(chosen):
+        return [chosen] + known.get(os.path.basename(chosen), ["-e"]) + inner
+    for name, options in TERMINALS:
+        if shutil.which(name):
+            return [name] + options + inner
+    return None
 
 
 def read_status(now=None):

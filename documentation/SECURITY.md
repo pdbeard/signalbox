@@ -134,14 +134,16 @@ sudo useradd -m -s /bin/bash signalbox-runner
 sudo -u signalbox-runner signalbox group run monitoring
 ```
 
-If a task must use `sudo`, let it run only one script that you examined:
+If a task must use `sudo`, let it run only one script that you examined, with `-n` (a scheduled run cannot type a password) and a sudoers rule for exactly that command:
 
 ```yaml
 tasks:
   - name: update_packages
-    command: sudo /usr/local/bin/safe-update.sh
+    command: sudo -n /usr/local/bin/safe-update.sh
     description: Run the approved update script
 ```
+
+To avoid passwordless sudo, set `root: true` on the task instead. Then signalbox never runs it unattended: you run it with `signalbox run-root`, which shows each root command before sudo asks. Look at that list before you approve. A person who can change your configuration (or the signalbox code, in an editable install) can change what runs as root the next time you approve.
 
 #### 5. Validate the Configuration Before You Use It
 

@@ -89,6 +89,11 @@ group_notifications:
 tray:
   enabled: true            # Enable/disable system tray icon
   poll_interval: 30        # How often to poll status (in seconds)
+  # The terminal that the tray opens to run an overdue or waiting group (run-root asks
+  # sudo there). {command} marks where the command goes; without it, it goes at the end.
+  # Examples: "foot {command}", "alacritty -e {command}", "wezterm start -- {command}".
+  # Empty: $TERMINAL, else xdg-terminal-exec, else the first known terminal found.
+  terminal: ""
 
 # Display settings
 display:

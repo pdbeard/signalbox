@@ -48,7 +48,10 @@ Set the tray settings in `signalbox.yaml`:
 tray:
   enabled: true           # Enable/disable the tray icon
   poll_interval: 30       # How often to check status (seconds)
+  terminal: ""            # The terminal that the tray opens (see below)
 ```
+
+`terminal` is the command that opens a terminal. `{command}` shows where the command to run goes. Without `{command}`, the command goes at the end. For example: `"foot {command}"`, `"alacritty -e {command}"`, `"wezterm start -- {command}"`, `"gnome-terminal -- {command}"`. When it is empty, the tray uses `$TERMINAL`, then `xdg-terminal-exec`, then the first terminal it finds (foot, kitty, ghostty, alacritty, wezterm, konsole, gnome-terminal, xterm). On macOS it uses Terminal.app. If the tray finds no terminal, it copies the command to the clipboard and tells you.
 
 On a server or a system without a display, set `enabled: false`.
 
@@ -57,7 +60,7 @@ The tray reads the configuration and the run status again at each poll. The tray
 ## Tray Menu Options
 Click the tray icon to open the menu. The menu has these items:
 - **Summary**: the first line tells you the result, for example "All OK" or "1 failed, 2 warnings".
-- **Needs attention**: each item that makes the icon red or yellow, with the reason. For an alert, the reason is the `message` of the alert. Signalbox shows this section only when there is something to look at. Click a task to open its latest log.
+- **Needs attention**: each item that makes the icon red or yellow, with the reason. For an alert, the reason is the `message` of the alert. Signalbox shows this section only when there is something to look at. Click a task to open its latest log. Click an overdue group to run it in a terminal (`signalbox run-overdue GROUP`). Click a group that is waiting for root to run it in a terminal (`signalbox run-root GROUP`), where sudo asks for your password. When more than one group is waiting, **Run all N waiting groups in a terminal…** runs them all with one sudo prompt.
 - **Groups**: each group, with the time of its last run and the time of its next run, or "overdue" with the time it was due. The color of a group also shows the worst result of its tasks. Point to a group to see its tasks. Click a task to open its latest log.
 - **Other tasks**: the tasks that are not in a group.
 - **Mark all as seen**: the icon ignores failures and alerts from runs before now. A later run that fails or raises an alert changes the icon again. Overdue groups still show. You can click this item only when there is something to mark. After you click it, the item changes to **Mark all as unseen**, which undoes it.
@@ -65,7 +68,7 @@ Click the tray icon to open the menu. The menu has these items:
 - **Open config folder**: opens the `config/` folder of your signalbox home.
 - **Quit**: closes the tray app.
 
-To run a task or a group by hand, use the CLI: `signalbox run NAME` or `signalbox group run NAME`.
+The tray never runs tasks itself: it only opens a terminal, in which you see the output and can stop the run with Ctrl+C. To run any other task or group by hand, use the CLI: `signalbox run NAME` or `signalbox group run NAME`.
 
 ## Platform Support
 - **macOS**: full support
