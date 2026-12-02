@@ -22,6 +22,16 @@ def menu_texts(tray):
     return [action.text() for action in tray.menu.actions()]
 
 
+def row(action):
+    """(colour marker, rest of the label) of a menu row."""
+    marker, _, rest = action.text().partition(" ")
+    return marker, rest
+
+
+def row_name(action):
+    return row(action)[1].split("  ·  ")[0]
+
+
 @pytest.fixture
 def home(sb_home, monkeypatch):
     opened = []
@@ -48,14 +58,15 @@ def test_shows_failures_overdue_groups_and_opens_logs(home):
     assert tray.status["colour"] == "red"
     assert "1 failed: bad" in tray.tray.toolTip() and "1 overdue: every15" in tray.tray.toolTip()
     texts = menu_texts(tray)
-    assert texts[0] == "signalbox: 1 failed, 1 late"
-    assert any(t.startswith("bad  ·  failed") for t in texts)  # under "Needs attention"
-    group = next(a for a in tray.menu.actions() if a.menu() and a.text().startswith("every15"))
-    assert "overdue" in group.text()
-    assert [a.text().split("  ·  ")[0] for a in group.menu().actions()] == ["ok"]  # its tasks, in a submenu
+    assert texts[0] == "🔴 signalbox: 1 failed, 1 late"  # the summary has the icon's colour
+    assert "🔴 bad  ·  failed 1 min ago" in texts  # under "Needs attention"
+    group = next(a for a in tray.menu.actions() if a.menu() and row_name(a) == "every15")
+    assert row(group)[0] == "🟡" and "overdue" in group.text()
+    assert [row(a) for a in group.menu().actions()][0][0] == "🟢"
+    assert [row_name(a) for a in group.menu().actions()] == ["ok"]  # its tasks, in a submenu
     others = next(a for a in tray.menu.actions() if a.text() == "Other tasks")
-    assert [a.text().split("  ·  ")[0] for a in others.menu().actions()] == ["bad"]
-    bad = next(a for a in tray.menu.actions() if a.text().startswith("bad"))
+    assert [row_name(a) for a in others.menu().actions()] == ["bad"]
+    bad = next(a for a in tray.menu.actions() if row_name(a) == "bad")
     bad.trigger()
     assert home.opened == [str(log_dir / f"{recent}.log")]
 
@@ -119,7 +130,7 @@ def test_opening_a_group_keeps_its_items_alive(home, monkeypatch):
     monkeypatch.setattr(tray_app.QTimer, "singleShot", lambda _ms, fn: fn())
     tray = tray_app.SignalboxTray()
     menu = tray.menu
-    group = next(a.menu() for a in menu.actions() if a.menu() and a.text().startswith("every15"))
+    group = next(a.menu() for a in menu.actions() if a.menu() and row_name(a) == "every15")
 
     menu.aboutToShow.emit()
     menu.aboutToHide.emit()
@@ -175,10 +186,6 @@ def test_notifies_once_when_a_group_becomes_overdue(home, monkeypatch):
     assert sent == ["Did not run when due: every15"]
 
 
-def tile_colour(action):
-    return action.icon().pixmap(32, 32).toImage().pixelColor(16, 16).name()
-
-
 def test_group_shows_the_worst_colour_of_its_tasks(home):
     now = format_timestamp(datetime.now() - timedelta(minutes=1))
     save_group_runtime_state("every15", str(home.config_dir / "groups" / "groups.yaml"), now, "success", 1, 1, 1)
@@ -186,8 +193,8 @@ def test_group_shows_the_worst_colour_of_its_tasks(home):
 
     tray = tray_app.SignalboxTray()
 
-    group = next(a for a in tray.menu.actions() if a.text().startswith("every15"))
-    assert tile_colour(group) == tray_app.TILE_COLOURS["red"].lower()
+    group = next(a for a in tray.menu.actions() if row_name(a) == "every15")
+    assert row(group)[0] == tray_app.MARKERS["red"]
 
 
 def test_mark_all_as_unseen_undoes_mark_all_as_seen(home):
@@ -221,11 +228,12 @@ def test_a_waiting_root_group_opens_a_terminal_running_run_root(home, monkeypatc
     tray = tray_app.SignalboxTray()
 
     assert tray.status["colour"] == "yellow" and notified == ["signalbox: waiting for you"]
-    row = next(a for a in tray.menu.actions() if a.text().startswith("every15  ·  needs root"))
-    row.trigger()
+    waiting = next(a for a in tray.menu.actions() if row(a)[1].startswith("every15  ·  needs root"))
+    assert row(waiting)[0] == "🟡"
+    waiting.trigger()
     next(a for a in tray.menu.actions() if a.text().startswith("Run all 2 waiting")).trigger()
     assert launched == [["term", "run-root", "every15"], ["term", "run-root"]]
 
     monkeypatch.setattr(tray_app, "terminal_command", lambda args: None)  # no terminal: copy the command
-    row.trigger()
+    waiting.trigger()
     assert tray_app.QApplication.clipboard().text() == "signalbox run-root every15"

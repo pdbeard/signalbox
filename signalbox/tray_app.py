@@ -17,8 +17,8 @@ import time
 from pathlib import Path
 
 try:
-    from PyQt6.QtCore import QTimer, Qt
-    from PyQt6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtGui import QAction, QIcon
     from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 except ImportError:
     sys.stderr.write(
@@ -37,9 +37,10 @@ from .validator import _invalid_whole_number
 ICON_DIR = Path(__file__).parent / "icons"
 # The tray's Notifications switch mutes both kinds of desktop notification the CLI sends
 NOTIFICATION_SETTINGS = ("alerts.notifications.enabled", "group_notifications.enabled")
-# Menu row colours, matching the tray icon tiles; grey is for "never run" and skipped on purpose
-TILE_COLOURS = {"green": "#22C55E", "yellow": "#EAB308", "red": "#EF4444", "grey": "#94A3B8"}
-STATUS_TILES = {
+# Each row starts with its status colour as text: some panels (quickshell) show every row
+# icon as the same image. Grey is for "never run" and skipped on purpose.
+MARKERS = {"green": "🟢", "yellow": "🟡", "red": "🔴", "grey": "⚪"}
+STATUS_COLOURS = {
     "success": "green",
     "failed": "red",
     "partial": "red",
@@ -51,22 +52,11 @@ STATUS_TILES = {
 CATCH_UP_COMMANDS = {"overdue": "run-overdue", "waiting": "run-root"}
 # A backstop for panels that never report that the menu closed: after this many seconds, rebuild it anyway
 MENU_OPEN_LIMIT = 120
-_tiles = {}
 
 
-def _tile(colour):
-    """A small rounded square in a status colour, for a menu row."""
-    if colour not in _tiles:
-        pixmap = QPixmap(32, 32)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(TILE_COLOURS[colour]))
-        painter.drawRoundedRect(4, 4, 24, 24, 6, 6)
-        painter.end()
-        _tiles[colour] = QIcon(pixmap)
-    return _tiles[colour]
+def _label(colour, name, detail=""):
+    """A menu row: its colour marker, name and detail."""
+    return f"{MARKERS[colour]} {name}  ·  {detail}" if detail else f"{MARKERS[colour]} {name}"
 
 
 def _shorten(text, limit=50):
@@ -161,8 +151,8 @@ class SignalboxTray:
         late_groups = {row[1]: row[3] for row in status["groups"] if row[3] in CATCH_UP_COMMANDS}
 
         def add_row(parent, colour, name, detail):
-            """One row with a coloured tile; a task that ran opens its latest log, a late group a terminal."""
-            action = QAction(_tile(colour), f"{name}  ·  {detail}" if detail else name, parent)
+            """One row with its colour marker; a task that ran opens its latest log, a late group a terminal."""
+            action = QAction(_label(colour, name, detail), parent)
             if name in late_groups:
                 command = [CATCH_UP_COMMANDS[late_groups[name]], name]
                 action.triggered.connect(lambda _checked, c=command: self._run_in_terminal(c))
@@ -174,9 +164,9 @@ class SignalboxTray:
 
         def add_task_row(parent, row):
             _, name, detail, row_status = row
-            add_row(parent, attention.get(name) or STATUS_TILES.get(row_status, "grey"), name, detail)
+            add_row(parent, attention.get(name) or STATUS_COLOURS.get(row_status, "grey"), name, detail)
 
-        summary = QAction(f"signalbox: {status['summary']}", menu)
+        summary = QAction(_label(status["colour"], f"signalbox: {status['summary']}"), menu)
         summary.setEnabled(False)
         menu.addAction(summary)
 
@@ -194,17 +184,17 @@ class SignalboxTray:
             menu.addSection("Groups")
             for row in status["groups"]:
                 _, name, detail, row_status = row
-                colour = attention.get(name) or STATUS_TILES.get(row_status, "grey")
+                colour = attention.get(name) or STATUS_COLOURS.get(row_status, "grey")
                 # a group shows the worst colour of its tasks too, so the problem is easy to find
                 member_colours = {attention.get(task_row[1]) for task_row in status["group_tasks"].get(name, [])}
                 colour = next((c for c in ("red", "yellow") if c in member_colours | {colour}), colour)
-                submenu = menu.addMenu(_tile(colour), f"{name}  ·  {detail}")
+                submenu = menu.addMenu(_label(colour, name, detail))
                 for task_row in status["group_tasks"].get(name, []):
                     add_task_row(submenu, task_row)
                 if submenu.isEmpty():
                     submenu.addAction("No tasks").setEnabled(False)
             if status["other_tasks"]:
-                others = menu.addMenu(_tile("grey"), "Other tasks")
+                others = menu.addMenu("Other tasks")
                 for task_row in status["other_tasks"]:
                     add_task_row(others, task_row)
         else:

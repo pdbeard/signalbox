@@ -58,7 +58,7 @@ On a server or a system without a display, set `enabled: false`.
 The tray reads the configuration and the run status again at each poll. The tray reads `enabled` and `poll_interval` only when it starts. After you change them, start the tray again.
 
 ## Tray Menu Options
-Click the tray icon to open the menu. The menu has these items:
+Click the tray icon to open the menu. Each row starts with a coloured circle: 🔴 failed or a critical alert, 🟡 overdue, waiting or a warning, 🟢 OK, ⚪ never run or skipped. The colours are text, not icons, so they show the same in every panel. The menu has these items:
 - **Summary**: the first line tells you the result, for example "All OK" or "1 failed, 2 warnings".
 - **Needs attention**: each item that makes the icon red or yellow, with the reason. For an alert, the reason is the `message` of the alert. Signalbox shows this section only when there is something to look at. Click a task to open its latest log. Click an overdue group to run it in a terminal (`signalbox run-overdue GROUP`). Click a group that is waiting for root to run it in a terminal (`signalbox run-root GROUP`), where sudo asks for your password. When more than one group is waiting, **Run all N waiting groups in a terminal…** runs them all with one sudo prompt.
 - **Groups**: each group, with the time of its last run and the time of its next run, or "overdue" with the time it was due. The color of a group also shows the worst result of its tasks. Point to a group to see its tasks. Click a task to open its latest log.
