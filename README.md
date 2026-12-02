@@ -142,7 +142,7 @@ signalbox --config /path/to/config/signalbox.yaml list
 
 ### Tray App
 
-- `signalbox-tray`: a system tray icon that shows the status of your tasks and scheduled groups, including groups that did not run when they were due. Click such a group to run it in a terminal. You must install it with `pip install "signalbox[tray]"`.
+- `signalbox-tray`: a system tray icon that shows the status of your tasks and scheduled groups, including groups that did not run when they were due. The menu offers to run such a group in a terminal. You must install it with `pip install "signalbox[tray]"`.
 
 For more information, refer to [documentation/TRAY_USAGE.md](documentation/TRAY_USAGE.md).
 

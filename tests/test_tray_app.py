@@ -68,7 +68,12 @@ def test_shows_failures_overdue_groups_and_opens_logs(home):
     assert [row_name(a) for a in others.menu().actions()] == ["bad"]
     bad = next(a for a in tray.menu.actions() if row_name(a) == "bad")
     bad.trigger()
+    assert home.opened == []  # a status row does nothing when clicked
+    next(a for a in tray.menu.actions() if a.text().strip() == "📄 Open bad log").trigger()
     assert home.opened == [str(log_dir / f"{recent}.log")]
+    texts = menu_texts(tray)
+    late = next(i for i, t in enumerate(texts) if t.startswith("🟡 every15  ·  overdue"))
+    assert texts[late + 1].strip() == "▶ Run every15 now in a terminal…"  # the fix, right under the problem
 
 
 def test_mark_seen_turns_failures_green_and_switch_mutes_both_notification_kinds(home):
@@ -231,9 +236,12 @@ def test_a_waiting_root_group_opens_a_terminal_running_run_root(home, monkeypatc
     waiting = next(a for a in tray.menu.actions() if row(a)[1].startswith("every15  ·  needs root"))
     assert row(waiting)[0] == "🟡"
     waiting.trigger()
-    next(a for a in tray.menu.actions() if a.text().startswith("Run all 2 waiting")).trigger()
+    assert launched == []  # a status row does nothing when clicked
+    run = next(a for a in tray.menu.actions() if a.text().strip() == "▶ Run every15 in a terminal (sudo)…")
+    run.trigger()
+    next(a for a in tray.menu.actions() if a.text().startswith("▶ Run all 2 waiting")).trigger()
     assert launched == [["term", "run-root", "every15"], ["term", "run-root"]]
 
     monkeypatch.setattr(tray_app, "terminal_command", lambda args: None)  # no terminal: copy the command
-    waiting.trigger()
+    run.trigger()
     assert tray_app.QApplication.clipboard().text() == "signalbox run-root every15"

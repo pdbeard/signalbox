@@ -28,6 +28,7 @@ except ImportError:
     raise SystemExit(1)
 
 from .config import find_config_home, get_config_value
+from .helpers import get_resolved_log_dir
 from .log_manager import get_latest_log
 from .notifications import send_notification
 from .runtime import load_tray_state, save_tray_state, set_tray_setting, setting_with_tray_override
@@ -143,24 +144,37 @@ class SignalboxTray:
             )
 
     def _build_menu(self, status):
-        """Summary, then what needs attention, then each group with its tasks in a submenu, then actions."""
+        """Summary, then what needs attention, then each group with its tasks in a submenu, then actions.
+
+        One rule, so a click never surprises: coloured rows only show status and do nothing
+        when clicked; everything that does something says so (▶ runs in a terminal, 📄 opens a log).
+        """
         menu = QMenu()
         attention = {name: colour for colour, name, _ in status["attention"]}
         task_names = {row[1] for row in status["tasks"] if row[3] != "never"}
-        # Overdue and waiting groups: a click opens a terminal that runs just that group
         late_groups = {row[1]: row[3] for row in status["groups"] if row[3] in CATCH_UP_COMMANDS}
 
         def add_row(parent, colour, name, detail):
-            """One row with its colour marker; a task that ran opens its latest log, a late group a terminal."""
-            action = QAction(_label(colour, name, detail), parent)
-            if name in late_groups:
-                command = [CATCH_UP_COMMANDS[late_groups[name]], name]
-                action.triggered.connect(lambda _checked, c=command: self._run_in_terminal(c))
-            elif name in task_names:
-                action.triggered.connect(lambda _checked, n=name: self._open_latest_log(n))
-            else:
-                action.setEnabled(False)
+            """A status row: its colour, name and detail. Clicking it does nothing."""
+            parent.addAction(QAction(_label(colour, name, detail), parent))
+
+        def add_action(parent, text, handler):
+            action = QAction(text, parent)
+            action.triggered.connect(lambda _checked=False: handler())
             parent.addAction(action)
+
+        def add_fix(name):
+            """The action under an item that needs attention: run a late group, or open a task's log."""
+            if late_groups.get(name) == "waiting":
+                add_action(
+                    menu, f"     ▶ Run {name} in a terminal (sudo)…", lambda: self._run_in_terminal(["run-root", name])
+                )
+            elif late_groups.get(name) == "overdue":
+                add_action(
+                    menu, f"     ▶ Run {name} now in a terminal…", lambda: self._run_in_terminal(["run-overdue", name])
+                )
+            elif name in task_names:
+                add_action(menu, f"     📄 Open {name} log", lambda: self._open_latest_log(name))
 
         def add_task_row(parent, row):
             _, name, detail, row_status = row
@@ -174,11 +188,14 @@ class SignalboxTray:
             menu.addSection("Needs attention")
             for colour, name, reason in status["attention"]:
                 add_row(menu, colour, name, _shorten(reason))
+                add_fix(name)
             waiting = [name for name, row_status in late_groups.items() if row_status == "waiting"]
             if len(waiting) > 1:
-                run_all = QAction(f"Run all {len(waiting)} waiting groups in a terminal…", menu)
-                run_all.triggered.connect(lambda: self._run_in_terminal(["run-root"]))
-                menu.addAction(run_all)
+                add_action(
+                    menu,
+                    f"▶ Run all {len(waiting)} waiting groups in a terminal (sudo)…",
+                    lambda: self._run_in_terminal(["run-root"]),
+                )
 
         if status["groups"]:
             menu.addSection("Groups")
@@ -218,6 +235,7 @@ class SignalboxTray:
         notifications.toggled.connect(self._set_notifications)
         menu.addAction(notifications)
         for label, handler in (
+            ("Open logs folder", lambda: _open(get_resolved_log_dir())),
             ("Open config folder", lambda: _open(os.path.join(find_config_home(), "config"))),
             ("Quit", self.app.quit),
         ):
