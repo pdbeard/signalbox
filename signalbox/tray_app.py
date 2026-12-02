@@ -49,7 +49,7 @@ STATUS_COLOURS = {
     "overdue": "yellow",
     "waiting": "yellow",
 }
-# What a click on an overdue or waiting group runs in a terminal
+# Which command runs an overdue or waiting group (from its ▶ item, in a terminal)
 CATCH_UP_COMMANDS = {"overdue": "run-overdue", "waiting": "run-root"}
 # A backstop for panels that never report that the menu closed: after this many seconds, rebuild it anyway
 MENU_OPEN_LIMIT = 120
@@ -140,7 +140,7 @@ class SignalboxTray:
         if waiting:
             send_notification(
                 "signalbox: waiting for you",
-                f"Needs root: {', '.join(waiting)}. Click it in the tray menu to run it in a terminal.",
+                f"Needs root: {', '.join(waiting)}. Open the tray menu and click ▶ Run … in a terminal.",
             )
 
     def _build_menu(self, status):
@@ -165,14 +165,10 @@ class SignalboxTray:
 
         def add_fix(name):
             """The action under an item that needs attention: run a late group, or open a task's log."""
-            if late_groups.get(name) == "waiting":
-                add_action(
-                    menu, f"     ▶ Run {name} in a terminal (sudo)…", lambda: self._run_in_terminal(["run-root", name])
-                )
-            elif late_groups.get(name) == "overdue":
-                add_action(
-                    menu, f"     ▶ Run {name} now in a terminal…", lambda: self._run_in_terminal(["run-overdue", name])
-                )
+            if name in late_groups:
+                text = "in a terminal (sudo)…" if late_groups[name] == "waiting" else "now in a terminal…"
+                command = [CATCH_UP_COMMANDS[late_groups[name]], name]
+                add_action(menu, f"     ▶ Run {name} {text}", lambda: self._run_in_terminal(command))
             elif name in task_names:
                 add_action(menu, f"     📄 Open {name} log", lambda: self._open_latest_log(name))
 
